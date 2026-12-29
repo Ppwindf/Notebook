@@ -60,6 +60,37 @@ struct MainPage {
   }
 }
 
+class DiaryDataSource implements IDataSource {
+  private items: Diary[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): Diary {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  reload(items: Diary[]): void {
+    this.items = items;
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded());
+  }
+}
+
 // 日记列表页面组件
 @Component
 struct DiaryListPage {
@@ -67,6 +98,8 @@ struct DiaryListPage {
   @State diaries: Diary[] = [];
   @State isLoading: boolean = true;
   @State searchQuery: string = '';
+  private diarySource: DiaryDataSource = new DiaryDataSource();
+  private loadVersion: number = 0;
   private dbHelper: DatabaseHelper = DatabaseHelper.getInstance();
   private touchStartTime: number = 0;
   private isLongPress: boolean = false;
@@ -86,6 +119,9 @@ struct DiaryListPage {
       const list = await this.dbHelper.getDiaries(this.userId);
       // 重新按更新时间排序，确保一致性
       this.diaries = list.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+      // 重新加载后，同一 ID 的日记内容也可能已修改。
+      this.loadVersion++;
+      this.diarySource.reload(this.getFilteredDiaries());
     } catch (error) {
       ErrorHandler.handleDatabaseError(error as Error, '加载日记');
     } finally {
@@ -120,6 +156,7 @@ struct DiaryListPage {
               .border({ width: 1, color: '#e2e8f0' })
               .onChange((value: string) => {
                 this.searchQuery = value;
+                this.diarySource.reload(this.getFilteredDiaries());
               })
 
             // 右侧操作区（固定宽度容器）
@@ -201,11 +238,11 @@ struct DiaryListPage {
         } else {
           // 改为两列卡片网格布局
           Grid() {
-            ForEach(this.getFilteredDiaries(), (diary: Diary, index: number) => {
+            LazyForEach(this.diarySource, (diary: Diary) => {
               GridItem() {
-                this.DiaryCard(diary, index)
+                this.DiaryCard(diary)
               }
-            })
+            }, (diary: Diary): string => `${this.loadVersion}_${diary.id}`)
           }
           .columnsTemplate('1fr 1fr')
           .columnsGap(12)
@@ -257,7 +294,7 @@ struct DiaryListPage {
   }
 
   @Builder
-  DiaryCard(diary: Diary, index: number) {
+  DiaryCard(diary: Diary) {
     Column() {
       // 顶部标题与操作
       Row() {
